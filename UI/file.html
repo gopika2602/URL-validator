@@ -278,6 +278,107 @@
     .corner.tr { top: 8px; right: 8px; border-width: 2px 2px 0 0; }
     .corner.bl { bottom: 8px; left: 8px; border-width: 0 0 2px 2px; }
     .corner.br { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
+
+    /* ── Result Boxes ── */
+    .result-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    @media (max-width: 520px) {
+      .result-grid { grid-template-columns: 1fr; }
+    }
+
+    .result-box {
+      background: rgba(0,0,0,0.5);
+      border: 1px solid rgba(0,255,70,0.2);
+      border-radius: 3px;
+      padding: 14px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.35s ease, transform 0.35s ease, border-color 0.3s;
+      min-height: 80px;
+    }
+
+    .result-box.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .result-box.valid-box  { border-color: rgba(0,255,70,0.55);  box-shadow: 0 0 12px rgba(0,255,70,0.12); }
+    .result-box.invalid-box{ border-color: rgba(255,60,60,0.55); box-shadow: 0 0 12px rgba(255,60,60,0.12); }
+    .result-box.neutral-box{ border-color: rgba(0,200,255,0.35); box-shadow: 0 0 12px rgba(0,200,255,0.08); }
+
+    .box-label {
+      font-size: 0.58rem;
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+      color: rgba(0,255,70,0.45);
+      font-family: 'Orbitron', monospace;
+      border-bottom: 1px solid rgba(0,255,70,0.1);
+      padding-bottom: 6px;
+    }
+
+    .box-value {
+      font-size: 0.78rem;
+      color: rgba(0,255,70,0.85);
+      word-break: break-all;
+      line-height: 1.5;
+      flex: 1;
+      display: flex;
+      align-items: center;
+    }
+
+    .box-value.status-valid {
+      color: #00ff46;
+      font-family: 'Orbitron', monospace;
+      font-weight: 700;
+      font-size: 0.82rem;
+      text-shadow: 0 0 10px rgba(0,255,70,0.6);
+    }
+
+    .box-value.status-invalid {
+      color: #ff3c3c;
+      font-family: 'Orbitron', monospace;
+      font-weight: 700;
+      font-size: 0.82rem;
+      text-shadow: 0 0 10px rgba(255,60,60,0.6);
+    }
+
+    .box-value.status-empty {
+      color: #ffaa00;
+      font-family: 'Orbitron', monospace;
+      font-weight: 700;
+      font-size: 0.82rem;
+    }
+
+    .box-value.protocol-val {
+      color: #00e5ff;
+      font-family: 'Orbitron', monospace;
+      font-size: 0.9rem;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-shadow: 0 0 10px rgba(0,229,255,0.5);
+    }
+
+    .box-value.url-val {
+      color: rgba(0,255,70,0.7);
+      font-size: 0.72rem;
+    }
+
+    .box-value.url-val.is-invalid {
+      color: rgba(255,100,100,0.7);
+    }
+
+    .box-value.dash {
+      color: rgba(255,255,255,0.2);
+      font-size: 1rem;
+    }
   </style>
 </head>
 <body>
@@ -380,21 +481,74 @@
   const input = document.getElementById('urlInput');
   const btn   = document.getElementById('validateBtn');
 
-  function isValidURL(value) {
-    try {
-      const url = new URL(value);
-      return url.protocol === 'http:' || url.protocol === 'https:';
-    } catch { return false; }
+  /**
+   * Two-step validation:
+   * Step 1 — URL constructor (structural parse + http/https check)
+   * Step 2 — Strict hostname check:
+   *   • Overall shape: /^([label\.)+tld$/
+   *   • Each label must be purely alphabetic OR a known numeric subdomain pattern
+   *   • Labels that MIX letters + digits (e.g. goo2le, g00gle, m1crosoft) → INVALID
+   *   • Purely numeric labels (e.g. 192.168) → INVALID
+   *   • TLD must be purely alphabetic, 2+ chars
+   */
+  function validateURL(value) {
+    if (!value) return { valid: false, protocol: null, href: value };
+
+    // Step 1 — structural parse
+    let parsed;
+    try { parsed = new URL(value); } catch {
+      return { valid: false, protocol: null, href: value };
+    }
+
+    const proto = parsed.protocol;
+    if (proto !== 'http:' && proto !== 'https:') {
+      return { valid: false, protocol: proto.replace(':', ''), href: value };
+    }
+
+    // Step 2 — strict hostname validation
+    const hostname = parsed.hostname.toLowerCase();
+
+    // Must have at least one dot (no bare single-label hosts)
+    if (!hostname.includes('.')) {
+      return { valid: false, protocol: proto.replace(':', ''), href: value };
+    }
+
+    const labels = hostname.split('.');
+    const tld    = labels[labels.length - 1];
+
+    // TLD must be purely alphabetic, 2–13 chars
+    if (!/^[a-z]{2,13}$/.test(tld)) {
+      return { valid: false, protocol: proto.replace(':', ''), href: value };
+    }
+
+    // Every non-TLD label must:
+    //   - Be 1–63 chars
+    //   - Not start or end with a hyphen
+    //   - Contain only a-z, 0-9, hyphen
+    //   - NOT mix letters and digits in the same label (catches goo2le, g00gle etc.)
+    //   - NOT be purely numeric
+    const domainLabels = labels.slice(0, -1);
+    for (const label of domainLabels) {
+      if (label.length < 1 || label.length > 63)           return { valid: false, protocol: proto.replace(':', ''), href: value };
+      if (label.startsWith('-') || label.endsWith('-'))     return { valid: false, protocol: proto.replace(':', ''), href: value };
+      if (!/^[a-z0-9-]+$/.test(label))                     return { valid: false, protocol: proto.replace(':', ''), href: value };
+      const hasLetter = /[a-z]/.test(label);
+      const hasDigit  = /[0-9]/.test(label);
+      // Mixed letters + digits in a label → invalid (goo2le, m1crosoft, etc.)
+      if (hasLetter && hasDigit)                            return { valid: false, protocol: proto.replace(':', ''), href: value };
+      // Purely numeric label → invalid
+      if (!hasLetter)                                       return { valid: false, protocol: proto.replace(':', ''), href: value };
+    }
+
+    return { valid: true, protocol: proto.replace(':', ''), href: parsed.href };
   }
 
   function validate() {
-    const value  = input.value.trim();
-    const empty  = value === '';
-    const valid  = !empty && isValidURL(value);
-    const params = new URLSearchParams({
-      status: empty ? 'empty' : valid ? 'valid' : 'invalid',
-      url: value
-    });
+    const raw    = input.value.trim();
+    const result = validateURL(raw);
+    const status = !raw ? 'empty' : result.valid ? 'valid' : 'invalid';
+
+    const params = new URLSearchParams({ status, url: raw });
     window.location.href = 'result.html?' + params.toString();
   }
 
